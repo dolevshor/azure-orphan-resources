@@ -258,7 +258,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize count_ = count() by type\r\n| extend count_ = iff(count_ == 0, 0, count_)\r\n| union (datatable(type:string, count_:long) [\"microsoft.compute/disks\", 0])\r\n| summarize total_count = max(count_) by type",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize count_ = count() by type\r\n| extend count_ = iff(count_ == 0, 0, count_)\r\n| union (datatable(type:string, count_:long) [\"microsoft.compute/disks\", 0])\r\n| summarize total_count = max(count_) by type",
                     "size": 3,
                     "title": "  💲",
                     "queryType": 1,
@@ -1609,7 +1609,7 @@
                 {
                   "type": 1,
                   "content": {
-                    "json": "[Managed Disks](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview) with 'Unattached' state and not related to Azure Site Recovery.",
+                    "json": "[Managed Disks](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview) that are either in an 'Unattached' state or soft-orphaned (attached/reserved with a `managedBy` reference pointing to a VM or VMSS that no longer exists), and not related to Azure Site Recovery. Check the Backup Status column and verify Azure Resource Locks (not indexed in Azure Resource Graph) before deleting.",
                     "style": "upsell"
                   },
                   "name": "text - Title - Info"
@@ -1618,7 +1618,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize count_ = count() by type\r\n| extend count_ = iff(count_ == 0, 0, count_)\r\n| union (datatable(type:string, count_:long) [\"microsoft.compute/disks\", 0])\r\n| summarize total_count = max(count_) by type",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize count_ = count() by type\r\n| extend count_ = iff(count_ == 0, 0, count_)\r\n| union (datatable(type:string, count_:long) [\"microsoft.compute/disks\", 0])\r\n| summarize total_count = max(count_) by type",
                     "size": 4,
                     "title": "Total",
                     "queryType": 1,
@@ -1653,7 +1653,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| extend SizeGB = tolong(properties.diskSizeGB)\r\n| summarize ['Total Disk Size (GB)']=sum(SizeGB)",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| extend SizeGB = tolong(properties.diskSizeGB)\r\n| summarize ['Total Disk Size (GB)']=sum(SizeGB)",
                     "size": 4,
                     "title": "Total Disk Size (GB)",
                     "queryType": 1,
@@ -1684,7 +1684,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize Count=count(type) by location",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize Count=count(type) by location",
                     "size": 4,
                     "title": "Count by Location",
                     "queryType": 1,
@@ -1705,7 +1705,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize Count=count(type) by DiskType=tostring(sku.name)",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| summarize Count=count(type) by DiskType=tostring(sku.name)",
                     "size": 4,
                     "title": "Count by Disk Type",
                     "queryType": 1,
@@ -1726,7 +1726,7 @@
                   "type": 3,
                   "content": {
                     "version": "KqlItem/1.0",
-                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState)\r\n| where (managedBy == \"\" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| extend Details = pack_all()\r\n| project subscriptionId, Resource=id, resourceGroup, location, diskType=sku.name, diskSizeGB=properties.diskSizeGB, timeCreated=properties.timeCreated, tags, Details\r\n",
+                    "query": "Resources\r\n| where type =~ \"microsoft.compute/disks\"\r\n| where resourceGroup in~ ({ResourceGroup:value})\r\n| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)\r\n| extend managedByLower = tolower(managedBy)\r\n| extend ownerId = iff(managedByLower contains \"/microsoft.compute/virtualmachinescalesets/\", tostring(split(managedByLower, \"/virtualmachines/\")[0]), managedByLower)\r\n| join kind=leftouter (\r\n    Resources\r\n    | where type =~ \"microsoft.compute/virtualmachines\" or type =~ \"microsoft.compute/virtualmachinescalesets\"\r\n    | project liveOwnerId = tolower(id)\r\n) on $left.ownerId == $right.liveOwnerId\r\n| extend isUnattached = (managedBy == \"\" and maxShares <= 1 and diskState != \"ActiveSAS\") or (diskState == \"Unattached\" and diskState != \"ActiveSAS\")\r\n| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in (\"ActiveSAS\", \"ActiveSASFrozen\", \"ActiveUpload\", \"ReadyToUpload\") and isempty(liveOwnerId)\r\n| where isUnattached or isSoftOrphan\r\n| where not(name endswith \"-ASRReplica\" or name startswith \"ms-asr-\" or name startswith \"asrseeddisk-\")\r\n| where (tags !contains \"kubernetes.io-created-for-pvc\") and tags !contains \"ASR-ReplicaDisk\" and tags !contains \"asrseeddisk\" and tags !contains \"RSVaultBackup\"\r\n| extend diskIdLower = tolower(id)\r\n| join kind=leftouter (\r\n    RecoveryServicesResources\r\n    | where type =~ \"microsoft.dataprotection/backupvaults/backupinstances\"\r\n    | where tostring(properties.dataSourceInfo.resourceType) =~ \"microsoft.compute/disks\"\r\n    | extend backedUpDiskId = tolower(tostring(coalesce(properties.dataSourceInfo.resourceID, properties.dataSourceInfo.resourceId)))\r\n    | extend backupState = tostring(properties.currentProtectionState)\r\n    | extend backupState = iff(isnotempty(backupState), backupState, \"Unknown\")\r\n    | summarize backupState = strcat_array(make_set(backupState), \", \") by backedUpDiskId\r\n) on $left.diskIdLower == $right.backedUpDiskId\r\n| extend orphanReason = iff(isUnattached, \"Unattached\", \"Missing VM/VMSS\")\r\n| extend backupStatus = iff(isnotempty(backedUpDiskId), strcat(\"Warning: Backup Vault (\", backupState, \")\"), \"Not detected\")\r\n| project-away managedByLower, ownerId, liveOwnerId, diskIdLower, backedUpDiskId, backupState, isUnattached, isSoftOrphan\r\n| extend Details = pack_all()\r\n| project subscriptionId, Resource=id, resourceGroup, location, diskType=sku.name, diskSizeGB=properties.diskSizeGB, timeCreated=properties.timeCreated, orphanReason, backupStatus, tags, Details\r\n",
                     "size": 3,
                     "title": "Orphaned Managed Disks",
                     "noDataMessage": "No orphaned Managed Disks found.",
@@ -1780,6 +1780,14 @@
                           "formatter": 6
                         },
                         {
+                          "columnMatch": "orphanReason",
+                          "formatter": 1
+                        },
+                        {
+                          "columnMatch": "backupStatus",
+                          "formatter": 1
+                        },
+                        {
                           "columnMatch": "Details",
                           "formatter": 7,
                           "formatOptions": {
@@ -1829,6 +1837,14 @@
                         {
                           "columnId": "timeCreated",
                           "label": "Time Created"
+                        },
+                        {
+                          "columnId": "orphanReason",
+                          "label": "Orphan Reason"
+                        },
+                        {
+                          "columnId": "backupStatus",
+                          "label": "Backup Status"
                         },
                         {
                           "columnId": "tags",
@@ -1891,7 +1907,7 @@
                                 "httpMethod": "DELETE",
                                 "applyToMultipleResourcesParameter": "resources",
                                 "title": "Delete Resource(s)",
-                                "description": "# ⛔ **Attention!** ⛔\n\n## This action will permanently delete the following Managed Disk(s):\n\n{resources:grid}\n\n\n### Recommended steps before deletion\n\n- Review the resource(s) information thoroughly before continuing with the deletion.\n- Ensure that the resource(s) is not currently in use.\n\n\n### Required Permissions\n\n- To complete this action, you must have _Contributor_ permissions for the Resource Group(s) where the resource(s) are located.",
+                                "description": "# ⛔ **Attention!** ⛔\n\n## This action will permanently delete the following Managed Disk(s):\n\n{resources:grid}\n\n\n### Recommended steps before deletion\n\n- Review the resource(s) information thoroughly before continuing with the deletion.\n- Ensure that the resource(s) is not currently in use.\n- Confirm **Backup Status** does not show an active Azure Backup Vault protection warning.\n- Check for Azure Resource Locks (`Microsoft.Authorization/locks` is not indexed in Azure Resource Graph).\n\n\n### Required Permissions\n\n- To complete this action, you must have _Contributor_ permissions for the Resource Group(s) where the resource(s) are located.",
                                 "actionName": "Delete Resource(s)",
                                 "runLabel": "Delete Resource(s)"
                               }

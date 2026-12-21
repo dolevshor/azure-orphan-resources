@@ -66,17 +66,39 @@ Resources
 
 #### Managed Disks
 
-[Managed Disks](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview) with 'Unattached' state and not related to Azure Site Recovery.
+[Managed Disks](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview) that are either in an 'Unattached' state or soft-orphaned (attached/reserved with a `managedBy` reference pointing to a VM or VMSS that no longer exists), and not related to Azure Site Recovery.
 
 ```kql
 Resources
-| where type has "microsoft.compute/disks"
-| extend diskState = tostring(properties.diskState)
-| where (managedBy == "" and diskState != 'ActiveSAS') or (diskState == 'Unattached' and diskState != 'ActiveSAS')
+| where type =~ "microsoft.compute/disks"
+| extend diskState = tostring(properties.diskState), maxShares = coalesce(tolong(properties.maxShares), 1)
+| extend managedByLower = tolower(managedBy)
+| extend ownerId = iff(managedByLower contains "/microsoft.compute/virtualmachinescalesets/", tostring(split(managedByLower, "/virtualmachines/")[0]), managedByLower)
+| join kind=leftouter (
+    Resources
+    | where type =~ "microsoft.compute/virtualmachines" or type =~ "microsoft.compute/virtualmachinescalesets"
+    | project liveOwnerId = tolower(id)
+) on $left.ownerId == $right.liveOwnerId
+| extend isUnattached = (managedBy == "" and maxShares <= 1 and diskState != "ActiveSAS") or (diskState == "Unattached" and diskState != "ActiveSAS")
+| extend isSoftOrphan = isnotempty(managedBy) and maxShares <= 1 and diskState !in ("ActiveSAS", "ActiveSASFrozen", "ActiveUpload", "ReadyToUpload") and isempty(liveOwnerId)
+| where isUnattached or isSoftOrphan
 | where not(name endswith "-ASRReplica" or name startswith "ms-asr-" or name startswith "asrseeddisk-")
 | where (tags !contains "kubernetes.io-created-for-pvc") and tags !contains "ASR-ReplicaDisk" and tags !contains "asrseeddisk" and tags !contains "RSVaultBackup"
+| extend diskIdLower = tolower(id)
+| join kind=leftouter (
+    RecoveryServicesResources
+    | where type =~ "microsoft.dataprotection/backupvaults/backupinstances"
+    | where tostring(properties.dataSourceInfo.resourceType) =~ "microsoft.compute/disks"
+    | extend backedUpDiskId = tolower(tostring(coalesce(properties.dataSourceInfo.resourceID, properties.dataSourceInfo.resourceId)))
+    | extend backupState = tostring(properties.currentProtectionState)
+    | extend backupState = iff(isnotempty(backupState), backupState, "Unknown")
+    | summarize backupState = strcat_array(make_set(backupState), ", ") by backedUpDiskId
+) on $left.diskIdLower == $right.backedUpDiskId
+| extend orphanReason = iff(isUnattached, "Unattached", "Missing VM/VMSS")
+| extend backupStatus = iff(isnotempty(backedUpDiskId), strcat("Warning: Backup Vault (", backupState, ")"), "Not detected")
+| project-away managedByLower, ownerId, liveOwnerId, diskIdLower, backedUpDiskId, backupState, isUnattached, isSoftOrphan
 | extend Details = pack_all()
-| project subscriptionId, Resource=id, resourceGroup, location, diskType=sku.name, diskSizeGB=properties.diskSizeGB, timeCreated=properties.timeCreated, tags, Details
+| project subscriptionId, Resource=id, resourceGroup, location, diskType=sku.name, diskSizeGB=properties.diskSizeGB, timeCreated=properties.timeCreated, orphanReason, backupStatus, tags, Details
 ```
 
 > **_Note:_** Azure Site Recovery (aka: ASR) managed disks are excluded from the orphaned resource query.
@@ -86,6 +108,8 @@ Resources
         3) When replicated on-premises VMware VMs and physicall servers to managed disks in Azure, these logs are used to create recovery points on Azure-managed disks that have prefix of *"asrseeddisk-"*.</sub>
 
 > **_Note:_** AKS Persistent Volume Claim (aka: PVC) managed disks are excluded from the orphaned resource query.
+
+> **_Note:_** Soft-orphaned disks are checked with `leftouter` join (since Azure Resource Graph does not support `leftanti`) against live `virtualMachines` and `virtualMachineScaleSets` in `Resources`. Shared disks (`maxShares > 1`) are excluded from the soft-orphan check and empty-`managedBy` check to avoid false positives when attached via `managedByExtended`. Disks protected by Azure Backup Vault (`Microsoft.DataProtection/backupVaults/backupInstances`) are flagged via `backupStatus`. Azure Resource Locks (`Microsoft.Authorization/locks`) are not indexed in Azure Resource Graph, so verify locks separately before deleting.
 
 ## Database
 
