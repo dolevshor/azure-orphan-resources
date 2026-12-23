@@ -252,11 +252,25 @@ resources
 | extend ipConfigurations = subnet.properties.ipConfigurations
 | extend delegations = subnet.properties.delegations
 | extend applicationGatewayIPConfigurations = subnet.properties.applicationGatewayIPConfigurations
-| where isnull(ipConfigurations) and delegations == "[]" and isnull(applicationGatewayIPConfigurations) 
+| where isnull(ipConfigurations) and delegations == "[]" and isnull(applicationGatewayIPConfigurations)
+| extend subnetIdLower = tolower(tostring(subnet.id))
+| join kind=leftouter (
+    resources
+    | where type =~ "microsoft.compute/virtualmachinescalesets"
+    | mv-expand nic = properties.virtualMachineProfile.networkProfile.networkInterfaceConfigurations
+    | mv-expand ipConfig = nic.properties.ipConfigurations
+    | extend vmssSubnetId = tolower(tostring(ipConfig.properties.subnet.id))
+    | where isnotempty(vmssSubnetId)
+    | distinct vmssSubnetId
+) on $left.subnetIdLower == $right.vmssSubnetId
+| where isempty(vmssSubnetId)
+| project-away subnetIdLower, vmssSubnetId
 | extend SubnetName = subnet.name, SubnetId = subnet.id
 | extend Details = pack_all()
 | project subscriptionId, SubnetName, vNetId=id, SubnetId ,resourceGroup, location, vNetName=name, Details
 ```
+
+> **_Note:_** Subnets referenced by a [Virtual Machine Scale Set](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/overview) (Uniform or Flexible orchestration with a `virtualMachineProfile.networkProfile.networkInterfaceConfigurations` template) are excluded even when scaled to 0 instances.
 
 #### NAT Gateways
 
